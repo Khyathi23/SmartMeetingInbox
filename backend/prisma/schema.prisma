@@ -1,0 +1,248 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────
+// Core Meeting Entity
+// ─────────────────────────────────────────────
+
+model Meeting {
+  id           String   @id @default(uuid())
+  title        String
+  dateTime     DateTime
+  participants Json     // Array of { name: string; email?: string }
+  rawContent   String   @db.LongText
+  attachments  Json?    // Array of { name: string; url: string }
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  extractionRuns ExtractionRun[]
+  actionItems    ActionItem[]
+  decisions      Decision[]
+  risks          Risk[]
+  auditLogs      AuditLog[]
+
+  @@map("meetings")
+}
+
+// ─────────────────────────────────────────────
+// Extraction Run — each AI processing attempt
+// ─────────────────────────────────────────────
+
+model ExtractionRun {
+  id        String              @id @default(uuid())
+  meetingId String
+  runNumber Int
+  status    ExtractionRunStatus @default(PENDING)
+  summary   Json?               // { added: int, updated: int, ignored: int }
+  startedAt DateTime            @default(now())
+  completedAt DateTime?
+  createdAt DateTime            @default(now())
+
+  meeting     Meeting      @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  actionItems ActionItem[]
+  decisions   Decision[]
+  risks       Risk[]
+  provenances Provenance[]
+
+  @@map("extraction_runs")
+}
+
+enum ExtractionRunStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+// ─────────────────────────────────────────────
+// Action Items
+// ─────────────────────────────────────────────
+
+model ActionItem {
+  id              String           @id @default(uuid())
+  meetingId       String
+  extractionRunId String?
+  taskText        String           @db.Text
+  owner           String?
+  dueDate         DateTime?
+  status          ActionItemStatus @default(OPEN)
+  semanticKey     String?          @unique
+  confidence      Float?
+  ownerLocked     Boolean          @default(false)
+  dueLocked       Boolean          @default(false)
+  textLocked      Boolean          @default(false)
+  isDeleted       Boolean          @default(false)
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  meeting       Meeting        @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  extractionRun ExtractionRun? @relation(fields: [extractionRunId], references: [id])
+  provenance    Provenance[]
+  auditLogs     AuditLog[]
+  comments      Comment[]
+
+  @@index([meetingId])
+  @@index([owner])
+  @@index([status])
+  @@index([dueDate])
+  @@map("action_items")
+}
+
+enum ActionItemStatus {
+  OPEN
+  IN_PROGRESS
+  DONE
+}
+
+// ─────────────────────────────────────────────
+// Decisions
+// ─────────────────────────────────────────────
+
+model Decision {
+  id              String   @id @default(uuid())
+  meetingId       String
+  extractionRunId String?
+  statement       String   @db.Text
+  participants    Json     // Array of participant names
+  confidence      Float?
+  isDeleted       Boolean  @default(false)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  meeting       Meeting        @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  extractionRun ExtractionRun? @relation(fields: [extractionRunId], references: [id])
+  provenance    Provenance[]
+  auditLogs     AuditLog[]
+
+  @@index([meetingId])
+  @@map("decisions")
+}
+
+// ─────────────────────────────────────────────
+// Risks / Blockers
+// ─────────────────────────────────────────────
+
+model Risk {
+  id              String       @id @default(uuid())
+  meetingId       String
+  extractionRunId String?
+  riskText        String       @db.Text
+  severity        RiskSeverity @default(MEDIUM)
+  confidence      Float?
+  isDeleted       Boolean      @default(false)
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  meeting       Meeting        @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  extractionRun ExtractionRun? @relation(fields: [extractionRunId], references: [id])
+  provenance    Provenance[]
+  auditLogs     AuditLog[]
+
+  @@index([meetingId])
+  @@map("risks")
+}
+
+enum RiskSeverity {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+// ─────────────────────────────────────────────
+// Provenance — source span for each extracted entity
+// ─────────────────────────────────────────────
+
+model Provenance {
+  id              String     @id @default(uuid())
+  extractionRunId String
+  entityType      EntityType
+  entityId        String
+  sourceText      String     @db.Text
+  sourceStart     Int
+  sourceEnd       Int
+  confidence      Float?
+  createdAt       DateTime   @default(now())
+
+  extractionRun ExtractionRun @relation(fields: [extractionRunId], references: [id])
+  actionItem    ActionItem?   @relation(fields: [entityId], references: [id], map: "provenance_action_item_fk")
+  decision      Decision?     @relation(fields: [entityId], references: [id], map: "provenance_decision_fk")
+  risk          Risk?         @relation(fields: [entityId], references: [id], map: "provenance_risk_fk")
+
+  @@index([entityType, entityId])
+  @@map("provenance")
+}
+
+enum EntityType {
+  ACTION_ITEM
+  DECISION
+  RISK
+}
+
+// ─────────────────────────────────────────────
+// Audit Log — full change history
+// ─────────────────────────────────────────────
+
+model AuditLog {
+  id         String      @id @default(uuid())
+  meetingId  String?
+  entityType EntityType
+  entityId   String
+  action     AuditAction
+  before     Json?
+  after      Json?
+  actorType  ActorType   @default(SYSTEM)
+  actorId    String?
+  createdAt  DateTime    @default(now())
+
+  meeting    Meeting?    @relation(fields: [meetingId], references: [id])
+  actionItem ActionItem? @relation(fields: [entityId], references: [id], map: "audit_action_item_fk")
+  decision   Decision?   @relation(fields: [entityId], references: [id], map: "audit_decision_fk")
+  risk       Risk?       @relation(fields: [entityId], references: [id], map: "audit_risk_fk")
+
+  @@index([entityType, entityId])
+  @@index([meetingId])
+  @@map("audit_logs")
+}
+
+enum AuditAction {
+  CREATED
+  UPDATED
+  DELETED
+  LOCKED
+  UNLOCKED
+  EXTRACTION_SKIPPED
+}
+
+enum ActorType {
+  USER
+  SYSTEM
+  AI
+}
+
+// ─────────────────────────────────────────────
+// Comments — simple thread on action items
+// ─────────────────────────────────────────────
+
+model Comment {
+  id           String   @id @default(uuid())
+  actionItemId String
+  author       String
+  body         String   @db.Text
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  actionItem ActionItem @relation(fields: [actionItemId], references: [id], onDelete: Cascade)
+
+  @@index([actionItemId])
+  @@map("comments")
+}
