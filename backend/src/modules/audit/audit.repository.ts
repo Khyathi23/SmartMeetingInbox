@@ -1,5 +1,5 @@
 import { prisma } from "../../config/database";
-import { EntityType, AuditAction, ActorType } from "@prisma/client";
+import { EntityType, AuditAction, ActorType, Prisma } from "@prisma/client";
 
 export interface CreateAuditLogInput {
   meetingId?: string;
@@ -20,8 +20,8 @@ export class AuditRepository {
         entityType: data.entityType,
         entityId: data.entityId,
         action: data.action,
-        before: data.before ?? {},
-        after: data.after ?? {},
+        before: (data.before ?? {}) as Prisma.InputJsonValue,
+        after: (data.after ?? {}) as Prisma.InputJsonValue,
         actorType: data.actorType ?? "SYSTEM",
         actorId: data.actorId,
       },

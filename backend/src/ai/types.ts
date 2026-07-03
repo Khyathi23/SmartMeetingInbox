@@ -6,8 +6,8 @@
 
 export interface ExtractedActionItem {
   taskText: string;
-  owner?: string;
-  dueDate?: string;
+  owner?: string | null;
+  dueDate?: string | null;
   confidence: number;
   sourceText: string;
   sourceStart: number;
